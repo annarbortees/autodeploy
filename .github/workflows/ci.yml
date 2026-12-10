@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-smoke:
+    name: Autodeploy dependency smoke
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install MySQL client development files
+        run: sudo apt-get update && sudo apt-get install -y libmariadb-dev
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '2.4.10'
+          bundler: '1.16.1'
+      - name: Install locked dependencies
+        env:
+          BUNDLE_FROZEN: 'true'
+          BUNDLE_BUILD__MYSQL2: --with-mysql-config=/usr/bin/mariadb_config
+        run: bundle install --jobs 3 --retry 3
+      - name: Check source syntax
+        run: git ls-files -z '*.rb' | xargs -0 -r -n 1 ruby -c
+      - name: Load production dependencies and exercise date and AWS query helpers
+        run: |
+          bundle exec ruby -Ilib -rutil -rjmespath -rtzinfo -e '
+            abort "AWS query failed" unless JMESPath.search("status", {"status" => "ok"}) == "ok"
+            detroit = TZInfo::Timezone.get("America/Detroit")
+            abort "Unexpected Detroit offset" unless detroit.period_for_utc(Time.utc(2024, 1, 1)).utc_total_offset == -18000
+          '
